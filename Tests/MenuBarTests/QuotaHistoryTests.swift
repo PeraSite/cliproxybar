@@ -248,7 +248,7 @@ final class QuotaHistoryTests: XCTestCase {
             isLoadingQuotas: false, displaySettings: StatusBarMenuDisplaySettings(quotaDisplayMode: .used,
                 quotaDisplayStyle: .lowestBar, hideSensitiveInfo: false, modelAggregationMode: .lowest),
             appearanceMode: .system, language: .english)
-        for expanded in [false, true] {
+        for expanded in [true] {
             let menu = StatusBarMenuRenderer(snapshot: snapshot, commands: commands, expanded: expanded).buildMenu()
             let submenu = try XCTUnwrap(menu.items.first { $0.submenu is UsageSubmenu }?.submenu as? UsageSubmenu)
             XCTAssertNil(submenu.items.first?.view, "Opening the drop-down must not build hover details")

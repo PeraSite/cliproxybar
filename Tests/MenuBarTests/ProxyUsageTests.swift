@@ -108,7 +108,7 @@ final class ProxyUsageTests: XCTestCase {
     }
 
     @MainActor
-    func testAccountUsageBelongsToNativeMenuHierarchyInBothViews() throws {
+    func testAccountUsageBelongsToNativeMenuHierarchyInExpandedView() throws {
         var history = ProxyUsageHistory(endpoint: "http://localhost:8317")
         history.start(at: now)
         history.ingest([try event()], now: now, calendar: calendar)
@@ -124,7 +124,7 @@ final class ProxyUsageTests: XCTestCase {
         let commands = StatusBarCommandDispatcher(handlers: StatusBarCommandHandlers(refreshAll: {}, refreshProvider: { _ in }, refreshAccount: { _ in },
             toggleProxy: {}, toggleTunnel: { _ in }, copyText: { _ in }, switchAntigravityAccount: { _ in }, isAntigravityIDERunning: { false },
             confirmAntigravitySwitch: { _, _ in false }, selectProvider: { _ in }, settings: {}, openApp: {}, quit: {}, menuNeedsRebuild: {}))
-        for expanded in [false, true] {
+        for expanded in [true] {
             let renderer = StatusBarMenuRenderer(snapshot: snapshot, commands: commands, expanded: expanded)
             let menu = renderer.buildMenu()
             let anchor = try XCTUnwrap(menu.items.first { $0.submenu is UsageSubmenu })

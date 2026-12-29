@@ -195,7 +195,8 @@ struct CompactQuotaAccountView: View {
 
     private func header(lock: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            accountName.lineLimit(1).truncationMode(.tail).help(account.email)
+            Text(account.email).font(.system(size: 12)).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle).help(account.email)
             if let plan = account.quota.planDisplayName {
                 Text(plan.replacingOccurrences(of: "_", with: " ")).font(.system(size: 11))
                     .foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
@@ -212,15 +213,6 @@ struct CompactQuotaAccountView: View {
                 if let lock { lockLabel(lock) }
             }
         }
-    }
-
-    /// 계정을 구분하는 건 @ 앞부분이라 그쪽만 강조한다.
-    private var accountName: Text {
-        let parts = account.email.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
-        let name = Text(String(parts.first ?? "")).font(.system(size: 14, weight: .semibold))
-        guard parts.count == 2 else { return name }
-        let domain = Text("@" + parts[1]).font(.system(size: 11)).foregroundStyle(.secondary)
-        return Text("\(name)\(domain)")
     }
 
     private func lockLabel(_ text: String) -> some View {

@@ -179,7 +179,7 @@ final class StatusBarMenuRenderer {
     private func buildCompactMenu() -> NSMenu {
         let menu = makeMenu()
         if !snapshot.isProxyRunning {
-            let notice = Label(snapshot.isLoadingQuotas ? "Connecting…" : "Offline · previous readings", systemImage: "exclamationmark.circle")
+            let notice = Label(snapshot.isLoadingQuotas ? "연결 중…" : "연결 끊김 · 마지막으로 받은 값", systemImage: "exclamationmark.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -203,7 +203,6 @@ final class StatusBarMenuRenderer {
                     displayMode: snapshot.displaySettings.quotaDisplayMode,
                     showsResetCountdown: snapshot.displaySettings.showsResetCountdownInCompactMenu
                 ))
-                attachUsageSubmenu(to: item, account: account)
                 menu.addItem(item)
             }
         }

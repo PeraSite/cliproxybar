@@ -41,6 +41,27 @@ final class CleanPanelTests: XCTestCase {
         XCTAssertEqual(groups.map(\.isLocked), [true, false])
     }
 
+    func testCompactMenuNeverOpensHistoryOnHover() {
+        for tracking in [false, true] {
+            let account = StatusBarMenuAccountSnapshot(id: QuotaAccountID(provider: .codex, accountKey: "fixture"),
+                email: "example@example.com", quota: ProviderQuota(models: [metric("codex-weekly", 50)]), subscription: nil,
+                isActiveInIDE: false, isRefreshing: false, isRefreshBlocked: false,
+                proxyUsage: ProxyUsageSnapshot(trackingEnabled: tracking), quotaHistory: QuotaHistorySnapshot(series: []))
+            let snapshot = StatusBarMenuSnapshot(connectionMessage: "Connected", isLocalProxyMode: true, proxyPort: 8317,
+                isProxyRunning: true, tunnel: CloudflareTunnelSnapshot(),
+                providers: [StatusBarMenuProviderSnapshot(provider: .codex, accounts: [account], isRefreshing: false,
+                    supportsScopedRefresh: true)], selectedProvider: nil, isLoadingQuotas: false,
+                displaySettings: StatusBarMenuDisplaySettings(quotaDisplayMode: .remaining, quotaDisplayStyle: .lowestBar,
+                    hideSensitiveInfo: false, modelAggregationMode: .lowest), appearanceMode: .system, language: .english)
+            let commands = StatusBarCommandDispatcher(handlers: StatusBarCommandHandlers(refreshAll: {}, refreshProvider: { _ in },
+                refreshAccount: { _ in }, toggleProxy: {}, toggleTunnel: { _ in }, copyText: { _ in },
+                switchAntigravityAccount: { _ in }, isAntigravityIDERunning: { false }, confirmAntigravitySwitch: { _, _ in false },
+                selectProvider: { _ in }, settings: {}, openApp: {}, quit: {}, menuNeedsRebuild: {}))
+            let menu = StatusBarMenuRenderer(snapshot: snapshot, commands: commands, expanded: false).buildMenu()
+            XCTAssertFalse(menu.items.contains { $0.submenu is UsageSubmenu })
+        }
+    }
+
     func testLevelsMatchManagementPage() {
         XCTAssertEqual([-1, 0, 20, 21, 69, 70, 100].map { PanelTheme.level(remaining: $0) },
             [.unknown, .low, .low, .middle, .middle, .high, .high])
