@@ -191,7 +191,8 @@ final class StatusBarMenuRenderer {
         let pinned: [QuotaProvider] = [.claude, .codex]
         let ordered = pinned.compactMap { id in snapshot.providers.first { $0.provider == id } }
             + snapshot.providers.filter { !pinned.contains($0.provider) }
-        for provider in ordered {
+        for (index, provider) in ordered.enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
             menu.addItem(viewItem(for: PanelProviderHeader(provider: provider.provider, title: provider.title)))
             for account in provider.accounts {
                 let item = viewItem(for: CompactQuotaAccountView(

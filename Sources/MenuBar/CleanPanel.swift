@@ -1,20 +1,44 @@
 import SwiftUI
 import CLIProxyBarCore
 
-/// 패널 전체가 공유하는 무채색 테마. 색은 잔량이 부족할 때만 쓴다.
+/// 패널 전체가 공유하는 테마. 색은 남은 양만 나타내며 관리 페이지의 신호등 기준을 따른다.
 enum PanelTheme {
-    static let width: CGFloat = 320
+    static let width: CGFloat = 344
     static let inset: CGFloat = 14
 
-    static func meter(remaining: Double) -> Color {
-        if remaining < 0 { return .secondary }
-        if remaining <= 5 { return Color(nsColor: .systemRed) }
-        if remaining <= 20 { return Color(nsColor: .systemOrange) }
-        return .primary.opacity(0.82)
+    enum Level { case unknown, low, middle, high }
+
+    static func level(remaining: Double) -> Level {
+        if remaining < 0 { return .unknown }
+        if remaining <= 20 { return .low }
+        return remaining < 70 ? .middle : .high
     }
 
+    static func meter(remaining: Double) -> Color {
+        switch level(remaining: remaining) {
+        case .unknown: .secondary
+        case .low: adaptive(light: 0xE5484D, dark: 0xE5484D)
+        case .middle: adaptive(light: 0xE0A11B, dark: 0xE0A11B)
+        case .high: adaptive(light: 0x1FA971, dark: 0x1FA971)
+        }
+    }
+
+    /// 글자는 막대보다 가늘어서 배경별로 대비가 더 큰 색을 쓴다.
     static func value(remaining: Double) -> Color {
-        remaining >= 0 && remaining <= 20 ? meter(remaining: remaining) : .primary
+        switch level(remaining: remaining) {
+        case .unknown: .secondary
+        case .low: adaptive(light: 0xC62A2F, dark: 0xFF6B6E)
+        case .middle: adaptive(light: 0x8A5D00, dark: 0xF0B93A)
+        case .high: adaptive(light: 0x14794F, dark: 0x3ECF8E)
+        }
+    }
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                           blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        })
     }
 }
 
@@ -35,7 +59,7 @@ struct PanelMetricGroup: Identifiable {
         // 그룹이 하나뿐이면 제목은 계정 이름과 겹치는 정보라 숨긴다.
         return order.map { title in
             PanelMetricGroup(title: order.count > 1 && !title.isEmpty ? title : nil,
-                             metrics: (buckets[title] ?? []).sorted { rank($0) < rank($1) })
+                             metrics: sorted(buckets[title] ?? []))
         }
     }
 
@@ -44,15 +68,43 @@ struct PanelMetricGroup: Identifiable {
         return (String(name[..<range.lowerBound]), String(name[range.upperBound...]))
     }
 
-    /// 짧은 창을 항상 먼저 보여준다.
-    @MainActor private static func rank(_ metric: QuotaMetric) -> Int {
-        switch label(metric) {
-        case "5시간": 0
-        case "1일": 1
-        case "주간": 2
-        case "월간": 3
-        default: 4
+    /// 가장 적게 남은 한도를 먼저 보여준다. 값이 같으면 계정 전체 한도가 모델별 한도보다 앞선다.
+    @MainActor static func sorted(_ metrics: [QuotaMetric]) -> [QuotaMetric] {
+        func key(_ metric: QuotaMetric) -> (Double, Int) {
+            (metric.percentage < 0 ? .infinity : metric.percentage, isGeneral(metric) ? 0 : 1)
         }
+        return metrics.enumerated().sorted {
+            let (a, b) = (key($0.element), key($1.element))
+            return a == b ? $0.offset < $1.offset : a < b
+        }.map(\.element)
+    }
+
+    /// 모델별 한도는 다 써도 다른 모델을 쓸 수 있으므로 계정을 막지 않는다.
+    @MainActor static func isGeneral(_ metric: QuotaMetric) -> Bool {
+        ["5시간", "1일", "주간", "월간", "세션"].contains(label(metric))
+    }
+
+    @MainActor var isLocked: Bool { metrics.contains(where: Self.blocks) }
+
+    @MainActor private static func blocks(_ metric: QuotaMetric) -> Bool {
+        metric.percentage >= 0 && metric.percentage < 0.5 && isGeneral(metric)
+    }
+
+    /// 막고 있는 한도가 모두 초기화되어야 다시 쓸 수 있다.
+    @MainActor func unlockText(now: Date, calendar: Calendar = .current) -> String? {
+        guard isLocked else { return nil }
+        let dates = metrics.filter(Self.blocks).map { ProxyAccount.observationDate($0.resetTime) }
+        guard let date = dates.max(), !dates.contains(.distantPast), date > now else { return "소진" }
+        if date.timeIntervalSince(now) < 86_400 {
+            return (CompactQuotaAccountView.resetText(from: date, now: now) ?? "") + " 뒤 풀림"
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        // 요일만으로 헷갈리지 않는 엿새까지만 요일로 쓴다.
+        formatter.dateFormat = date.timeIntervalSince(now) < 6 * 86_400 ? "E HH:mm" : "M월 d일"
+        return formatter.string(from: date) + "에 풀림"
     }
 
     @MainActor static func label(_ metric: QuotaMetric) -> String {
@@ -90,11 +142,11 @@ struct PanelMeter: View {
                 Capsule().fill(Color.primary.opacity(0.10))
                 if percentage > 0 {
                     Capsule().fill(color)
-                        .frame(width: max(5, geometry.size.width * min(100, percentage) / 100))
+                        .frame(width: max(8, geometry.size.width * min(100, percentage) / 100))
                 }
             }
         }
-        .frame(height: 5)
+        .frame(height: 8)
         .accessibilityHidden(true)
     }
 }
@@ -110,7 +162,7 @@ struct PanelProviderHeader: View {
             Spacer()
         }
         .padding(.horizontal, PanelTheme.inset)
-        .padding(.top, 8).padding(.bottom, 2)
+        .padding(.top, 7).padding(.bottom, 1)
     }
 }
 
@@ -126,9 +178,11 @@ struct CompactQuotaAccountView: View {
     var body: some View {
         // 남은 시간은 패널을 열어 둔 동안에도 갱신한다.
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            VStack(alignment: .leading, spacing: 7) {
-                header
-                if !account.quota.isForbidden { readings(now: context.date) }
+            let groups = PanelMetricGroup.groups(from: account.quota.models)
+            VStack(alignment: .leading, spacing: 6) {
+                // 그룹이 나뉜 계정은 그룹마다 따로 막히므로 표시도 그룹 옆에 둔다.
+                header(lock: groups.count == 1 ? groups[0].unlockText(now: context.date) : nil)
+                if !account.quota.isForbidden { readings(groups, now: context.date) }
             }
             .padding(.horizontal, 8).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -139,39 +193,61 @@ struct CompactQuotaAccountView: View {
         .onHover { isHovered = $0 }
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            Text(account.email).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(account.quota.isForbidden ? .tertiary : .primary)
-            Spacer(minLength: 8)
+    private func header(lock: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            accountName.lineLimit(1).truncationMode(.tail).help(account.email)
+            if let plan = account.quota.planDisplayName {
+                Text(plan.replacingOccurrences(of: "_", with: " ")).font(.system(size: 11))
+                    .foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+            }
+            Spacer(minLength: 4)
             if account.quota.isForbidden {
-                Text("꺼짐").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text("꺼짐").font(.system(size: 11)).foregroundStyle(.secondary)
             } else {
                 if let symbol = account.quotaReadState.symbol {
                     Image(systemName: symbol).font(.system(size: 10))
-                        .foregroundStyle(account.quotaReadState.isFailure ? AnyShapeStyle(Color(nsColor: .systemOrange)) : AnyShapeStyle(.tertiary))
+                        .foregroundStyle(account.quotaReadState.isFailure ? Color(nsColor: .systemOrange) : .secondary)
                         .help(account.refreshIssue ?? "저장된 값")
                 }
-                if let plan = account.quota.planDisplayName {
-                    Text(plan.replacingOccurrences(of: "_", with: " ")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                }
+                if let lock { lockLabel(lock) }
             }
         }
     }
 
-    @ViewBuilder private func readings(now: Date) -> some View {
-        let groups = PanelMetricGroup.groups(from: account.quota.models)
+    /// 계정을 구분하는 건 @ 앞부분이라 그쪽만 강조한다.
+    private var accountName: Text {
+        let parts = account.email.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+        let name = Text(String(parts.first ?? "")).font(.system(size: 14, weight: .semibold))
+        guard parts.count == 2 else { return name }
+        let domain = Text("@" + parts[1]).font(.system(size: 11)).foregroundStyle(.secondary)
+        return Text("\(name)\(domain)")
+    }
+
+    private func lockLabel(_ text: String) -> some View {
+        Label(text, systemImage: "lock.fill").labelStyle(PanelLockLabelStyle())
+            .foregroundStyle(PanelTheme.value(remaining: 0)).fixedSize()
+    }
+
+    @ViewBuilder private func readings(_ groups: [PanelMetricGroup], now: Date) -> some View {
         if account.quota.models.isEmpty {
             Text(account.quotaReadState.emptyMessage(refreshing: account.isRefreshing))
-                .font(.system(size: 11)).foregroundStyle(.tertiary).help(account.refreshIssue ?? "")
+                .font(.system(size: 11)).foregroundStyle(.secondary).help(account.refreshIssue ?? "")
         }
         ForEach(groups) { group in
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 if let title = group.title {
-                    Text(title).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    HStack {
+                        Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let lock = group.unlockText(now: now) { lockLabel(lock) }
+                    }
                 }
-                ForEach(group.metrics) { row($0, now: now) }
+                ForEach(group.metrics) { metric in
+                    // 막힌 계정에 남아 있는 한도는 지금 쓸 수 없으니 색을 뺀다.
+                    row(metric, now: now, muted: group.isLocked && metric.percentage >= 0.5)
+                }
             }
+            .padding(.top, group.title == nil ? 0 : 2)
         }
         if groups.isEmpty {
             ForEach(account.quota.models.filter(\.isStandaloneMetric)) { metric in
@@ -184,21 +260,23 @@ struct CompactQuotaAccountView: View {
         }
     }
 
-    private func row(_ metric: QuotaMetric, now: Date) -> some View {
+    private func row(_ metric: QuotaMetric, now: Date, muted: Bool) -> some View {
         let shown = displayMode.displayValue(from: metric.percentage)
         let percent = metric.percentage < 0 ? "—" : "\(Int(shown.rounded()))%"
         // 이미 가득 찬 창의 지난 초기화 시각은 의미가 없어 숨긴다.
         let resetDate = ProxyAccount.observationDate(metric.resetTime)
-        let reset = metric.percentage >= 100 && resetDate <= now ? nil : Self.resetText(metric.resetTime, now: now)
+        let reset = metric.percentage >= 100 && resetDate <= now ? nil : Self.resetText(from: resetDate, now: now)
         return HStack(spacing: 8) {
-            Text(PanelMetricGroup.label(metric)).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(PanelMetricGroup.label(metric)).font(.system(size: 12))
+                .foregroundStyle(muted ? .secondary : .primary)
                 .lineLimit(1).frame(width: 42, alignment: .leading)
-            PanelMeter(percentage: metric.percentage < 0 ? 0 : shown, color: PanelTheme.meter(remaining: metric.percentage))
-            Text(percent).font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(PanelTheme.value(remaining: metric.percentage))
-                .lineLimit(1).frame(width: 38, alignment: .trailing)
+            PanelMeter(percentage: metric.percentage < 0 ? 0 : shown,
+                       color: muted ? .primary.opacity(0.28) : PanelTheme.meter(remaining: metric.percentage))
+            Text(percent).font(.system(size: 13, weight: muted ? .regular : .bold)).monospacedDigit()
+                .foregroundStyle(muted ? .secondary : PanelTheme.value(remaining: metric.percentage))
+                .lineLimit(1).frame(width: 42, alignment: .trailing)
             Text(reset ?? "").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
-                .lineLimit(1).frame(width: 74, alignment: .trailing)
+                .lineLimit(1).frame(width: 72, alignment: .trailing)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(PanelMetricGroup.label(metric))
@@ -206,8 +284,7 @@ struct CompactQuotaAccountView: View {
         .help(reset.map { "\($0) 뒤 초기화" } ?? metric.displayName)
     }
 
-    static func resetText(_ raw: String, now: Date) -> String? {
-        let date = ProxyAccount.observationDate(raw)
+    static func resetText(from date: Date, now: Date) -> String? {
         guard date != .distantPast else { return nil }
         let minutes = Int(date.timeIntervalSince(now) / 60)
         guard minutes > 0 else { return "곧" }
@@ -217,6 +294,15 @@ struct CompactQuotaAccountView: View {
         }
         if minutes >= 60 { return "\(minutes / 60)시간" + (minutes % 60 > 0 ? " \(minutes % 60)분" : "") }
         return "\(minutes)분"
+    }
+}
+
+private struct PanelLockLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.font(.system(size: 9))
+            configuration.title.font(.system(size: 11, weight: .semibold))
+        }
     }
 }
 
