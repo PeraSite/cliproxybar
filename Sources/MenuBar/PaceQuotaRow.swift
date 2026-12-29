@@ -24,7 +24,7 @@ struct PaceQuotaRow: View {
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            PaceGauge(percentage: percent, tint: provider.color, pace: pace, displayMode: displayMode)
+            PaceGauge(percentage: percent, tint: PanelTheme.meter(remaining: metric.percentage), pace: pace, displayMode: displayMode)
             if metric.percentage == 0 {
                 Text("Limit reached").font(.system(size: 10)).foregroundStyle(.secondary)
             } else if let pace {

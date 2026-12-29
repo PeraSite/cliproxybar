@@ -79,12 +79,12 @@ struct ReadmePreview {
             let variant = scheme == .light ? "" : "-dark"
             let snapshot = StatusBarMenuSnapshot(connectionMessage: "Connected", isLocalProxyMode: true, proxyPort: 8317,
                 isProxyRunning: true, tunnel: CloudflareTunnelSnapshot(), providers: providers, selectedProvider: nil,
-                isLoadingQuotas: false, displaySettings: StatusBarMenuDisplaySettings(quotaDisplayMode: .used,
+                isLoadingQuotas: false, displaySettings: StatusBarMenuDisplaySettings(quotaDisplayMode: .remaining,
                     quotaDisplayStyle: .lowestBar, hideSensitiveInfo: false, modelAggregationMode: .lowest, showsResetCountdownInCompactMenu: true),
                 appearanceMode: appearance, language: .english, proxyAddress: "127.0.0.1:8317")
             for expanded in [false, true] {
                 let menu = StatusBarMenuRenderer(snapshot: snapshot, commands: commands, expanded: expanded).buildMenu()
-                let width: CGFloat = expanded ? 360 : 280
+                let width: CGFloat = expanded ? 360 : PanelTheme.width
                 var rendered: [(CGImage?, CGFloat, Bool)] = []
                 for item in menu.items where !item.isHidden {
                     if item.isSeparatorItem { rendered.append((nil, 9, true)); continue }

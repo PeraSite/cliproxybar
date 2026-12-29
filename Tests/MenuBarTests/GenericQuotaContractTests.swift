@@ -252,7 +252,7 @@ final class GenericQuotaContractTests: XCTestCase {
             let views = menu.items.compactMap(\.view)
             XCTAssertGreaterThan(views.count, accounts.count)
             for view in views {
-                XCTAssertEqual(view.frame.width, expanded ? 360 : 280)
+                XCTAssertEqual(view.frame.width, expanded ? 360 : 320)
                 XCTAssertTrue(view.frame.height.isFinite)
                 XCTAssertGreaterThan(view.frame.height, 0)
             }

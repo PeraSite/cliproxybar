@@ -170,7 +170,9 @@ public extension QuotaProvider {
         case .warp: "warp-menubar"
         case .clinePass: "clinepass-menubar"
         case .factoryDroid, .devin, .grok, .openRouter: nil
-        default: nil
+        case .gemini, .aistudio: "gemini-menubar"
+        // 플러그인 제공사는 고유 아이콘이 없어 같은 계열 아이콘을 쓴다.
+        default: rawValue == "agy" ? "antigravity-menubar" : rawValue.contains("gemini") ? "gemini-menubar" : nil
         }
     }
 }

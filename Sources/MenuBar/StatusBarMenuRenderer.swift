@@ -86,7 +86,7 @@ final class StatusBarMenuRenderer {
     private let commands: StatusBarCommandDispatcher
     private let providerFilterController: StatusBarProviderFilterController
     private let expanded: Bool
-    private var menuWidth: CGFloat { expanded ? 360 : 280 }
+    private var menuWidth: CGFloat { expanded ? 360 : PanelTheme.width }
 
     init(
         snapshot: StatusBarMenuSnapshot,
@@ -187,13 +187,20 @@ final class StatusBarMenuRenderer {
             menu.addItem(viewItem(for: notice))
         }
         addDiscoveryNotice(to: menu)
-        for provider in snapshot.providers {
-            for account in provider.accounts {
+        // 주로 쓰는 Claude와 Codex를 맨 위에 둔다.
+        let pinned: [QuotaProvider] = [.claude, .codex]
+        let ordered = pinned.compactMap { id in snapshot.providers.first { $0.provider == id } }
+            + snapshot.providers.filter { !pinned.contains($0.provider) }
+        for provider in ordered {
+            menu.addItem(viewItem(for: PanelProviderHeader(provider: provider.provider, title: provider.title)))
+            // 켜진 계정을 먼저 보여준다.
+            let accounts = provider.accounts.filter { !$0.quota.isForbidden } + provider.accounts.filter(\.quota.isForbidden)
+            for account in accounts {
                 let item = viewItem(for: CompactQuotaAccountView(
                     provider: provider.provider,
                     providerName: provider.title,
                     account: account,
-                    showAccountName: provider.accounts.count > 1,
+                    showAccountName: true,
                     displayMode: snapshot.displaySettings.quotaDisplayMode,
                     showsResetCountdown: snapshot.displaySettings.showsResetCountdownInCompactMenu
                 ))
@@ -205,30 +212,9 @@ final class StatusBarMenuRenderer {
             menu.addItem(buildEmptyStateItem(compact: true))
         }
         menu.addItem(.separator())
-        let footer = HStack(spacing: 4) {
-            Button { self.commands.dispatch(.quit) } label: {
-                Label("Quit", systemImage: "xmark.circle")
-                    .font(.system(size: 11))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(CompactMenuButtonStyle())
-            .foregroundStyle(.secondary)
-            .help("Quit CLIProxyBar")
-            if snapshot.isLoadingQuotas {
-                ProgressView().controlSize(.mini).frame(width: 12, height: 12)
-                Text("Refreshing…").font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            Button { self.commands.dispatch(.settings) } label: {
-                Image(systemName: "gearshape").font(.system(size: 11))
-            }.buttonStyle(CompactMenuButtonStyle()).fixedSize().help("Settings… (⌘,)")
-            Button { self.commands.dispatch(.refreshAll) } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 11))
-            }
-            .buttonStyle(CompactMenuButtonStyle())
-            .fixedSize()
-            .disabled(snapshot.isLoadingQuotas)
-            .help("Refresh quotas (⌘R)")
-        }.padding(.horizontal, 12).padding(.vertical, 5)
+        let footer = PanelFooter(snapshot: snapshot,
+            onRefresh: { self.commands.dispatch(.refreshAll) }, onOpen: { self.commands.dispatch(.openApp) },
+            onSettings: { self.commands.dispatch(.settings) }, onQuit: { self.commands.dispatch(.quit) })
         menu.addItem(viewItem(for: footer))
         menu.addItem(commands.settingsMenuItem(hidden: true))
         return menu
@@ -384,7 +370,7 @@ final class StatusBarMenuRenderer {
 
 // MARK: - SwiftUI Menu Components
 
-private struct CompactMenuButtonStyle: ButtonStyle {
+struct CompactMenuButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         HoverLabel(configuration: configuration)
     }
@@ -407,126 +393,6 @@ private struct CompactMenuButtonStyle: ButtonStyle {
     }
 }
 
-struct CompactQuotaAccountView: View {
-    let provider: QuotaProvider
-    let providerName: String
-    let account: StatusBarMenuAccountSnapshot
-    let showAccountName: Bool
-    let displayMode: QuotaDisplayMode
-    var showsResetCountdown: Bool = false
-    @State private var isHovered = false
-
-    var body: some View {
-        if showsResetCountdown {
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                content(now: context.date)
-            }
-        } else {
-            content(now: .now)
-        }
-    }
-
-    private func content(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                ProviderIconMono(provider: provider, size: 13, tint: provider.color)
-                Text(providerName).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    .foregroundStyle(provider.color)
-                Spacer()
-                if let symbol = account.quotaReadState.symbol {
-                    Image(systemName: symbol).foregroundStyle(account.quotaReadState.isFailure ? .orange : .secondary)
-                        .help(account.refreshIssue ?? "Saved quota reading")
-                }
-                if account.quota.isForbidden {
-                    Image(systemName: "pause.circle").foregroundStyle(.secondary)
-                        .help("Account disabled in CLIProxyAPI")
-                        .accessibilityLabel("Account disabled")
-                }
-                Text(displayMode == .used ? "usage" : "remaining").font(.system(size: 10)).foregroundStyle(.tertiary)
-            }
-            if showAccountName {
-                Text(account.email).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if account.quota.models.isEmpty {
-                if let plan = account.quota.planType {
-                    Text(plan).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Text(account.quotaReadState.emptyMessage(refreshing: account.isRefreshing))
-                    .font(.caption).foregroundStyle(.secondary).help(account.refreshIssue ?? "")
-            } else if account.quotaReadState == .unsupported {
-                Text("Quota API unavailable · previous reading").font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(account.quota.models) { metric in
-                quotaRow(metric, now: now).help(paceTooltip(metric))
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(LinearGradient(colors: [provider.color.opacity(isHovered ? 0.10 : 0.06), provider.color.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .contentShape(RoundedRectangle(cornerRadius: 7))
-        .onHover { isHovered = $0 }
-    }
-
-    private var meterLabelWidth: CGFloat {
-        // Only Antigravity's Claude & GPT rows carry a long prefix; its Gemini rows match Claude's labels.
-        if provider == .antigravity {
-            return account.quota.models.contains { $0.name.hasPrefix("antigravity-claude-gpt-") } ? 128 : 48
-        }
-        return provider == .claude || provider == .codex || provider == .opencodeGo ? 48 : 70
-    }
-
-    private func quotaRow(_ metric: QuotaMetric, now: Date) -> some View {
-        let countdown = showsResetCountdown && !account.quota.isForbidden
-            ? QuotaResetCountdown.value(remainingPercentage: metric.percentage, resetAt: QuotaResetCountdown.resetDate(metric.resetTime), now: now)
-            : nil
-        return HStack(spacing: 8) {
-            Text(shortLabel(metric)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                .frame(width: metric.isStandaloneMetric ? nil : meterLabelWidth, alignment: .leading)
-            if metric.isStandaloneMetric {
-                Spacer()
-                Text(metric.formattedUsage ?? "—").font(.system(size: 11, weight: .semibold)).foregroundStyle(provider.color)
-            } else {
-                PaceGauge(percentage: displayMode.displayValue(from: metric.percentage),
-                          tint: provider.color, pace: pace(for: metric), displayMode: displayMode, trackHeight: 3)
-                Text(countdown?.text ?? (metric.percentage < 0 ? "—" : "\(Int(displayMode.displayValue(from: metric.percentage).rounded()))%"))
-                    .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(provider.color)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(width: 38, alignment: .trailing)
-                    .accessibilityLabel(countdown?.accessibilityText ?? (metric.percentage < 0 ? "No quota data" : "\(Int(displayMode.displayValue(from: metric.percentage).rounded())) percent"))
-            }
-        }
-    }
-
-    private func pace(for metric: QuotaMetric) -> QuotaPace? {
-        account.quotaReadState.allowsPace ? QuotaPace.calculate(metric: metric, observedAt: account.quota.lastUpdated) : nil
-    }
-
-    private func paceTooltip(_ metric: QuotaMetric) -> String {
-        let reset = metric.resetTime.isEmpty ? "" : " · resets in " + metric.formattedResetTime
-        if metric.percentage == 0 { return metric.displayName + reset + " · Limit reached" }
-        guard let pace = pace(for: metric) else {
-            let unavailable = metric.windowDuration != nil && metric.percentage < 100 ? " · Pace unavailable" : ""
-            return metric.displayName + reset + unavailable + (metric.tooltip.map { " · " + $0 } ?? "")
-        }
-        let difference = Int(abs(pace.reservePoints).rounded())
-        let balance = difference == 0 ? "On pace" : "\(difference)% " + (pace.reservePoints >= 0 ? "in reserve" : "in deficit")
-        return balance + reset + ". Marker: even-use budget at the last reading."
-    }
-
-    private func shortLabel(_ metric: QuotaMetric) -> String {
-        switch metric.name {
-        case "five-hour-session": return "5 hours"
-        case "codex-session": return "Session"
-        case "seven-day-weekly", "codex-weekly": return "Weekly"
-        default:
-            if let description = metric.tooltip, metric.displayName.hasSuffix(description) { return description }
-            return metric.displayName
-        }
-    }
-}
-
 // MARK: - Provider Section Header
 
 private struct MenuProviderSectionHeader: View {
@@ -535,10 +401,10 @@ private struct MenuProviderSectionHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ProviderIconMono(provider: provider, size: 14, tint: provider.color)
+            ProviderIconMono(provider: provider, size: 14, tint: .primary)
             Text(title).lineLimit(1)
                 .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(provider.color)
+                .foregroundStyle(.primary)
             Spacer()
         }
         .padding(.horizontal, 12)
@@ -600,11 +466,11 @@ private struct AllProviderFilterButton: View {
             .padding(.vertical, 6)
             .background(
                 Capsule()
-                    .fill(isSelected ? Color.accentColor.opacity(0.1) : Color.secondary.opacity(0.05))
+                    .fill(isSelected ? Color.primary.opacity(0.10) : Color.secondary.opacity(0.05))
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.3) : Color.clear, lineWidth: 1)
+                    .strokeBorder(isSelected ? Color.clear : Color.clear, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -635,11 +501,11 @@ private struct ProviderFilterButton: View {
             .padding(.vertical, 6)
             .background(
                 Capsule()
-                    .fill(isSelected ? Color.accentColor.opacity(0.1) : Color.secondary.opacity(0.05))
+                    .fill(isSelected ? Color.primary.opacity(0.10) : Color.secondary.opacity(0.05))
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.3) : Color.clear, lineWidth: 1)
+                    .strokeBorder(isSelected ? Color.clear : Color.clear, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -850,10 +716,10 @@ private struct MenuAccountCardView: View {
             let tierName = info.tierDisplayName.lowercased()
             
             if tierId.contains("ultra") || tierName.contains("ultra") {
-                return ("Ultra", .orange.opacity(0.15), .orange)
+                return ("Ultra", .primary.opacity(0.07), .secondary)
             }
             if tierId.contains("pro") || tierName.contains("pro") {
-                return ("Pro", .blue.opacity(0.15), .blue)
+                return ("Pro", .primary.opacity(0.07), .secondary)
             }
             if tierId.contains("standard") || tierId.contains("free") ||
                tierName.contains("standard") || tierName.contains("free") {
@@ -910,25 +776,25 @@ private struct MenuAccountCardView: View {
         let lowercased = planName.lowercased()
         
         if lowercased.contains("ultra") {
-            return ("Ultra", .orange.opacity(0.15), .orange)
+            return ("Ultra", .primary.opacity(0.07), .secondary)
         }
         if lowercased.hasPrefix("max") {
-            return (planName, .purple.opacity(0.15), .purple)
+            return (planName, .primary.opacity(0.07), .secondary)
         }
         if lowercased.contains("pro") {
-            return ("Pro", .blue.opacity(0.15), .blue)
+            return ("Pro", .primary.opacity(0.07), .secondary)
         }
         if lowercased.contains("plus") {
-            return ("Plus", .blue.opacity(0.15), .blue)
+            return ("Plus", .primary.opacity(0.07), .secondary)
         }
         if lowercased.contains("team") {
-            return ("Team", .orange.opacity(0.15), .orange)
+            return ("Team", .primary.opacity(0.07), .secondary)
         }
         if lowercased.contains("enterprise") {
-            return ("Enterprise", .red.opacity(0.15), .red)
+            return ("Enterprise", .primary.opacity(0.07), .secondary)
         }
         if lowercased.contains("business") {
-            return ("Business", .red.opacity(0.15), .red)
+            return ("Business", .primary.opacity(0.07), .secondary)
         }
         if lowercased.contains("free") || lowercased.contains("standard") {
             return ("Free", .secondary.opacity(0.1), .secondary)
@@ -954,10 +820,7 @@ private struct MenuAccountCardView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(LinearGradient(
-                    colors: [provider.color.opacity(isHovered ? 0.10 : 0.06), provider.color.opacity(0.02)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ))
+                .fill(Color.primary.opacity(isHovered ? 0.07 : 0.04))
         )
         .padding(.horizontal, 8)
         .padding(.vertical, 3)

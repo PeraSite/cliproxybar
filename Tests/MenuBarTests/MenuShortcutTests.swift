@@ -22,8 +22,8 @@ final class MenuShortcutTests: XCTestCase {
             defaultExpanded: { expandedDefault })
         let menu = NSMenu()
         for (defaultValue, option, expectedWidth) in [
-            (false, false, 280.0), (false, true, 360.0),
-            (true, false, 360.0), (true, true, 280.0), (false, false, 280.0)
+            (false, false, 320.0), (false, true, 360.0),
+            (true, false, 360.0), (true, true, 320.0), (false, false, 320.0)
         ] {
             expandedDefault = defaultValue
             manager.prepareMenuForOpening(menu, optionPressed: option)

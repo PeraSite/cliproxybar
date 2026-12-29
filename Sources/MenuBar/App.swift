@@ -83,6 +83,12 @@ final class MenuBarDelegate: NSObject, NSApplicationDelegate {
         } catch { message = "Saved readings could not be loaded. Fetching fresh quotas…" }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--import-management-key") {
+            // 키를 명령줄 인자로 노출하지 않도록 표준 입력으로만 받는다.
+            let key = (readLine() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            do { try ManagementKey.save(key); print("Management key saved."); exit(0) }
+            catch { print(error.localizedDescription); exit(1) }
+        }
         if CommandLine.arguments.contains("--smoke-notifications-test") {
             guard Bundle.main.bundleURL.pathExtension == "app" else {
                 print("Run the notification diagnostic from an app bundle.")
@@ -366,11 +372,19 @@ final class MenuBarDelegate: NSObject, NSApplicationDelegate {
         if let selected, !preferences.showsInDropdown(selected) { self.selected = nil }
         let displayed = accounts.map { preferences.displayed($0) }
         let hasReadings = displayed.contains { $0.providerQuota().models.contains { $0.percentage >= 0 } }
-        let items = displayed.compactMap { account -> MenuBarQuotaDisplayItem? in
-            guard let provider = QuotaProvider(rawValue: account.provider), preferences.showsInMenuBar(provider) else { return nil }
+        // 제공사마다 하나만 표시한다. 여유가 가장 많은 켜진 계정이 실제로 쓸 수 있는 양이다.
+        func usable(_ account: ProxyAccount) -> Double {
+            account.providerQuota().models.map(\.percentage).filter { $0 >= 0 }.min() ?? -1
+        }
+        let active = displayed.filter { $0.disabled != true && QuotaProvider(rawValue: $0.provider) != nil }
+        let items = Dictionary(grouping: active, by: { QuotaProvider(rawValue: $0.provider)! })
+            .filter { preferences.showsInMenuBar($0.key) }
+            .sorted { $0.key.rawValue < $1.key.rawValue }
+            .compactMap { provider, accounts -> MenuBarQuotaDisplayItem? in
+            guard let account = accounts.max(by: { usable($0) < usable($1) }) else { return nil }
             let quota = account.providerQuota()
             let lowest = MenuBarQuotaMetric.lowest(in: MenuBarQuotaPair.primaryModels(for: provider, from: quota.models), labelKey: "")
-            return MenuBarQuotaDisplayItem(id: account.name, providerSymbol: provider.menuBarSymbol, accountShort: "", percentage: lowest?.remainingPercentage ?? -1, provider: provider, isForbidden: quota.isForbidden, quotaPair: preferences.showsBothMenuBarQuotas ? MenuBarQuotaPair.resolve(for: provider, from: quota.models) : nil, resetAt: lowest?.resetAt, showsResetCountdown: preferences.showsResetCountdownInMenuBar)
+            return MenuBarQuotaDisplayItem(id: provider.rawValue, providerSymbol: provider.menuBarSymbol, accountShort: "", percentage: lowest?.remainingPercentage ?? -1, provider: provider, isForbidden: quota.isForbidden, quotaPair: preferences.showsBothMenuBarQuotas ? MenuBarQuotaPair.resolve(for: provider, from: quota.models) : nil, resetAt: lowest?.resetAt, showsResetCountdown: preferences.showsResetCountdownInMenuBar)
         }
         statusBar.updateStatusBar(items: items, colorMode: .monochrome, quotaDisplayMode: preferences.mode, isRunning: connected || hasReadings, showMenuBarIcon: true, showQuota: hasReadings, appearanceMode: .system, language: .english, isRefreshing: refreshing)
         statusBar.rebuildMenuInPlace()
