@@ -193,9 +193,7 @@ final class StatusBarMenuRenderer {
             + snapshot.providers.filter { !pinned.contains($0.provider) }
         for provider in ordered {
             menu.addItem(viewItem(for: PanelProviderHeader(provider: provider.provider, title: provider.title)))
-            // 켜진 계정을 먼저 보여준다.
-            let accounts = provider.accounts.filter { !$0.quota.isForbidden } + provider.accounts.filter(\.quota.isForbidden)
-            for account in accounts {
+            for account in provider.accounts {
                 let item = viewItem(for: CompactQuotaAccountView(
                     provider: provider.provider,
                     providerName: provider.title,

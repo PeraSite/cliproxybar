@@ -359,7 +359,7 @@ final class MenuBarDelegate: NSObject, NSApplicationDelegate {
         }
     }
     func snapshot() -> StatusBarMenuSnapshot {
-        let providers = StatusBarMenuProviderSnapshot.grouping(accounts.map { preferences.displayed($0) }, refreshing: refreshing,
+        let providers = StatusBarMenuProviderSnapshot.grouping(accounts.filter { $0.disabled != true }.map { preferences.displayed($0) }, refreshing: refreshing,
             isVisible: preferences.showsInDropdown, quotaHistory: { quotaHistory.snapshot(for: $0) }) { usageCollector.snapshot(for: $0) }
         let hiddenCount = Set(accounts.compactMap { QuotaProvider(rawValue: $0.provider) })
             .filter { !preferences.showsInDropdown($0) }.count
